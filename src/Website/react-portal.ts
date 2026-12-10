@@ -1,37 +1,36 @@
 import { readFile } from 'fs';
-import express, { NextFunction, Request, Response, Router } from 'express';
-import GlobalScope from '../Systems/global-scope';
-import config from '../config';
-import validators from '../Systems/validators';
-import TokenStore from './IdentityProvider/token-store';
+import { NextFunction, Request, Response, Router, static as staticFiles } from 'express';
+import config from '../config.js';
+import validators from '../Systems/validators.js';
+import { ProxyPath } from '../Main/proxy-router.js';
+import ApplicationStore from './Stores/ApplicationStore.js';
 
 interface ManifestEntry {
     file: string;
+    name: string;
     src?: string;
     isEntry?: boolean;
     imports?: string[];
+    dynamicImports?: string[];
     css?: string[];
 }
 
 interface SiteInfo {
-    core: string[];
+    scripts: string[];
     site: string;
-    css: string;
+    styles: string[];
 }
 
 interface PersonalQuery {
     service?: string;
 }
 
-class ReactPortal {
+export default class ReactPortal {
     private mainInfo?: SiteInfo;
-    private dashboardInfo?: SiteInfo;
-    private personalInfo?: SiteInfo;
-    private idStore: TokenStore;
+    private appStore: ApplicationStore;
 
-    public constructor(global: GlobalScope) {
-        const {app, database} = global;
-        this.idStore = new TokenStore(database);
+    public constructor(app: Router, appStore: ApplicationStore) {
+        this.appStore = appStore;
     
         this.loadManifest();
         this.registerHandlers(app);
@@ -39,46 +38,46 @@ class ReactPortal {
     }
 
     private loadManifest(): void {
-        readFile(config.staticFiles.reactManifest, 'utf-8', (err: unknown, data: string) => {
+        readFile(config.frontend.reactManifest, 'utf-8', (err: unknown, data: string) => {
             if (err) throw (err as Error);
 
             const obj = JSON.parse(data) as Record<string, ManifestEntry>;
             this.mainInfo = this.resolveEntry(obj, 'index.html');
-            this.dashboardInfo = this.resolveEntry(obj, "dashboard/index.html");
-            this.personalInfo = this.resolveEntry(obj, "personal/index.html");
         });
     }
 
     private resolveEntry(manifest: Record<string, ManifestEntry>, file: string): SiteInfo {
         const entry = manifest[file];
         const object = {
-            core: [] as string[],
+            scripts: [] as string[],
             site: entry.file,
-            css: '',
+            styles: [] as string[],
         };
 
-        if (entry.imports != null && entry.imports.length > 0) {
-            for (let i = 0; i < entry.imports.length; i++) {
-                let addon = manifest[entry.imports[i]];
-                object.core.push(addon.file);
-
-                if (object.css === '' && addon.css != null && addon.css.length > 0) {
-                    object.css = addon.css[0];
-                }
+        if (entry.css && entry.css.length > 0) {
+            for (let i = 0; i < entry.css.length; i++) {
+                object.styles.push(entry.css[i]);
             }
-        } else {
-            throw new Error(`ReactPortal: core entry is missing in ${file}`);
         }
 
-        if (object.css === '') {
-            throw new Error(`ReactPortal: css entry is missing in ${file}`);
+        if (entry.imports && entry.imports.length > 0) {
+            for (let i = 0; i < entry.imports.length; i++) {
+                let addon = manifest[entry.imports[i]];
+                object.scripts.push(addon.file);
+
+                if (addon.css && addon.css.length > 0) {
+                    for (let i = 0; i < addon.css.length; i++) {
+                        object.styles.push(addon.css[i]);
+                    }
+                }
+            }
         }
 
         return object;
     }
 
     private registerHandlers(app: Router): void {
-        app.use('/assets', express.static(config.staticFiles.react, {
+        app.use('/assets', staticFiles(config.frontend.react, {
             dotfiles: 'ignore',
             extensions: false,
             fallthrough: true,
@@ -86,53 +85,58 @@ class ReactPortal {
             redirect: true,
         }));
     
-        app.get('/', (req: Request, res: Response) => {
-            if (req.session.ACCOUNT != null) {
-                res.redirect('/personal/');
-                return;
-            }
+        app.get('/', this.onGetIndex.bind(this));
+        app.get('/dashboard{/*path}', this.onGetDashboard.bind(this));
+        app.get('/personal/', this.onGetPersonal.bind(this));
 
-            res.render('main', {
-                proxyPath: config.proxyEnable ? config.proxyPath : '',
-                reactInfo: this.mainInfo,
-                authError: req.session.AUTH_ERROR,
-            });
+        app.use((_req: Request, res: Response, _next: NextFunction) => {
+            this.sendErrorPage(res, 404, 'Not Found');
         });
 
-        app.get('/dashboard/', (req: Request, res: Response) => {
-            if (req.session.ACCOUNT == null) {
-                res.redirect('/');
-                return;
-            }
-            
-            res.render('dashboard', {
-                proxyPath: config.proxyEnable ? config.proxyPath : '',
-                reactInfo: this.dashboardInfo,
-                account: req.session.ACCOUNT,
-            });
+        app.use((err: Error, req: Request, res: Response, _next: NextFunction) => {
+            logger.logError(err, req.clientIp);
+            this.sendErrorPage(res, 500, 'Internal Server Error');
         });
+    }
 
-        app.get('/personal/', (req: Request, res: Response, next: NextFunction) => {
-            this.onGetPersonal(req, res).catch(next);
+    private onGetIndex(req: Request, res: Response): void {
+        if (req.session.ACCOUNT) {
+            res.redirect('/personal/');
+            return;
+        }
+
+        const serverInfo = {} as { authError?: string };
+        if (req.session.AUTH_ERROR) {
+            if (req.session.AUTH_ERROR.cancelByUser) {
+                serverInfo.authError = 'You have cancelled sign-in request';
+            } else {
+                serverInfo.authError = 'Your account does not exist';
+            }
+        }
+
+        res.render('main', {
+            proxyPath: ProxyPath,
+            reactInfo: this.mainInfo,
+            serverInfo,
         });
     }
 
     private async onGetPersonal(req: Request, res: Response): Promise<void> {
-        if (req.session.ACCOUNT == null) {
+        if (!req.session.ACCOUNT) {
             res.redirect('/');
             return;
         }
 
         let serviceInfo = null;
         const query = req.query as PersonalQuery;
-        if (query.service != null) {
+        if (query.service) {
             if (!validators.isIdValid(query.service)) {
                 await res.rateLimit!.consumeError(req, res, 400);
                 return;
             }
 
-            const app = await this.idStore.getApplication(query.service);
-            if (app == null) {
+            const app = await this.appStore.getApplication(query.service);
+            if (!app) {
                 await res.rateLimit!.consumeError(req, res, 400);
                 return;
             }
@@ -140,13 +144,50 @@ class ReactPortal {
             serviceInfo = { name: app.name, url: app.login_url };
         }
 
-        res.render('personal', {
-            proxyPath: config.proxyEnable ? config.proxyPath : '',
-            reactInfo: this.personalInfo,
+        const serverInfo = {
+            profileName: req.session.ACCOUNT.name,
+            service: serviceInfo,
+        };
+        res.render('main', {
+            proxyPath: ProxyPath,
+            reactInfo: this.mainInfo,
+            serverInfo,
+        });
+    }
+
+    private onGetDashboard(req: Request, res: Response, next: NextFunction): void {
+        const { path } = req.params;
+        if (path instanceof Array && path.filter(value => value.length > 0).length > 1) {
+            next();
+            return;
+        }
+
+        if (!req.session.ACCOUNT) {
+            res.redirect('/');
+            return;
+        }
+        
+        const serverInfo = {
             account: req.session.ACCOUNT,
-            serviceInfo,
+        };
+        res.render('main', {
+            proxyPath: ProxyPath,
+            reactInfo: this.mainInfo,
+            serverInfo,
+        });
+    }
+
+    public sendErrorPage(res: Response, status: number, statusText: string): void {
+        const serverInfo = {
+            serverResponse: {
+                status,
+                statusText,
+            },
+        };
+        res.status(status).render('main', {
+            proxyPath: ProxyPath,
+            reactInfo: this.mainInfo,
+            serverInfo,
         });
     }
 }
-
-export default ReactPortal;

@@ -1,15 +1,14 @@
-const sodium = require('libsodium-wrappers');
+import { generateKeySync, randomBytes } from "crypto";
 
 function generateKey() {
-    let key = sodium.crypto_secretbox_keygen('uint8array');
-    return sodium.to_base64(key, sodium.base64_variants.URLSAFE_NO_PADDING); //sodium.base64_variants.URLSAFE_NO_PADDING is default
+    return generateKeySync('aes', { length: 256 }).export().toString('base64url');
 }
 
-async function generate() {
-    await sodium.ready;
-    
-    console.log(`Code Key: ${generateKey()}`);
-    console.log(`Access Key: ${generateKey()}`);
-    console.log(`Refresh Key: ${generateKey()}`);
+function generateSessionSecret() {
+    return randomBytes(33).toString('base64url');
 }
-generate();
+
+console.log(`SESSION_SECRET="${generateSessionSecret()}"`);
+console.log(`IP_CODE_SECRET="${generateKey()}"`);
+console.log(`IP_ACCESS_SECRET="${generateKey()}"`);
+console.log(`IP_REFRESH_SECRET="${generateKey()}"`);

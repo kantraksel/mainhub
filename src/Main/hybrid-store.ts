@@ -1,29 +1,27 @@
-import { SessionData, Store } from "express-session";
-import * as session from 'express-session';
-import mysqlStore, { MySQLStore } from 'express-mysql-session';
-import memoryStore from 'memorystore';
-import config from "../config";
-import AppDatabase from "../Systems/database";
+import Session, { SessionData, Store } from "express-session";
+import createMemoryStore from 'memorystore';
+import config from "../config.js";
+import AppDatabase from "../Systems/database.js";
+import MongoStore from "connect-mongo";
 
-class HybridStore extends Store {
-    private mysql: MySQLStore;
-    private memory: session.MemoryStore;
+export default class HybridStore extends Store {
+    private store: MongoStore;
+    private memory: InstanceType<ReturnType<typeof createMemoryStore>>;
 
     public constructor(database: AppDatabase) {
         super();
+        this.store = MongoStore.create({ client: database.client, ...config.session.store });
 
-        const MySqlStore = mysqlStore(session);
-        this.mysql = new MySqlStore(config.sessionStore, database.pool);
-
-        const MemoryStore = memoryStore(session.default);
+        const MemoryStore = createMemoryStore(Session);
         this.memory = new MemoryStore({
             noDisposeOnSet: true,
-            ...config.sessionCache,
+            ...config.session.storeCache,
         });
+        this.memory.startInterval();
     }
 
-    public close(callback: () => void): void {
-        this.mysql.close(callback);
+    public close(): void {
+        this.memory.stopInterval();
     }
 
     public get(sid: string, callback: (err: unknown, session?: SessionData | null) => void): void {
@@ -33,7 +31,7 @@ class HybridStore extends Store {
                 return;
             }
 
-            this.mysql.get(sid, (err: unknown, session?: SessionData | null) => {
+            this.store.get(sid, (err: unknown, session?: SessionData | null) => {
                 if (session != null) {
                     this.memory.set(sid, session);
                 }
@@ -45,7 +43,7 @@ class HybridStore extends Store {
 
     public set(sid: string, session: SessionData, callback?: (err?: unknown) => void): void {
         this.memory.set(sid, session, (err?: unknown) => {
-            this.mysql.set(sid, session, (err2: unknown) => {
+            this.store.set(sid, session, (err2: unknown) => {
                 if (callback == null) {
                     return;
                 }
@@ -60,7 +58,7 @@ class HybridStore extends Store {
 
     public destroy(sid: string, callback?: (err?: unknown) => void): void {
         this.memory.destroy(sid, (err: unknown) => {
-            this.mysql.destroy(sid, (err2: unknown) => {
+            this.store.destroy(sid, (err2: unknown) => {
                 if (callback == null) {
                     return;
                 }
@@ -75,13 +73,25 @@ class HybridStore extends Store {
 
     public touch(sid: string, session: SessionData, callback?: () => void): void {
         this.memory.touch(sid, session, () => {
-            this.mysql.touch(sid, session, (_error: unknown) => {
+            this.store.touch(sid, session, (_error: unknown) => {
                 if (callback != null) {
                     callback();
                 }
             });
         });
     }
-}
 
-export default HybridStore;
+    public all(callback: (err: unknown, obj?: SessionData[] | { [sid: string]: SessionData } | null) => void): void {
+        this.store.all(callback);
+    }
+
+    public length(callback: (err: unknown, length?: number) => void): void {
+        this.store.length(callback);
+    }
+
+    public clear(callback?: (err?: unknown) => void): void {
+        this.memory.clear(() => {
+            this.store.clear(callback);
+        });
+    }
+}

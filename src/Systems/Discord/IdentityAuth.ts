@@ -1,44 +1,8 @@
 import { OAuth2API, RESTPostOAuth2AccessTokenResult, RESTPostOAuth2AccessTokenURLEncodedData } from '@discordjs/core';
 import { REST, makeURLSearchParams } from '@discordjs/rest';
-import crypto from 'crypto';
 import { Request, Response } from 'express';
-import AuthorizationError from './AuthorizationError';
-
-function compareSafe(object: unknown, other: unknown): boolean {
-	if (typeof(object) !== 'string' || typeof(other) !== 'string') {
-		return false;
-	}
-
-	if (object.length === 0 || other.length === 0) {
-		return false;
-	}
-
-	let buff1 = Buffer.from(object);
-	let buff2 = Buffer.from(other);
-
-	let value = true;
-	if (buff1.length != buff2.length) {
-		value = false;
-		buff2 = buff1;
-	}
-
-	let value2 = crypto.timingSafeEqual(buff1, buff2);
-	return value && value2;
-}
-
-interface ClientInfoRequest {
-    client_id: string;
-    redirect_uri: string;
-    response_type: 'code';
-    scope: string;
-}
-
-interface ClientInfoExchange {
-    client_id: string;
-    client_secret: string;
-    grant_type: 'authorization_code';
-    redirect_uri: string;
-}
+import AuthorizationError from './AuthorizationError.js';
+import { compare } from '../crypto.js';
 
 interface ResponseQuery {
     code?: string;
@@ -59,43 +23,37 @@ interface AuthInfo {
     cancelled: boolean
 }
 
-class IdentityAuth {
+export default class IdentityAuth {
     private rest: REST;
     private oauth: OAuth2API;
 
-    private infoRequest: ClientInfoRequest;
-    private infoExchange: ClientInfoExchange;
+    private id: string;
+    private secret: string;
+    private callback: string;
 
 	public constructor(id: string, secret: string, callback: string) {
         this.rest = new REST();
         this.oauth = new OAuth2API(this.rest);
 
-        this.infoRequest = {
-            client_id: id,
-            redirect_uri: callback,
-            response_type: 'code' as const,
-            scope: 'identify',
-        };
-
-        this.infoExchange = {
-            client_id: id,
-            client_secret: secret,
-            grant_type: 'authorization_code' as const,
-            redirect_uri: callback,
-        };
+        this.id = id;
+        this.secret = secret;
+        this.callback = callback;
 	}
 
 	public request(requestId: string, res: Response): void {
 		res.redirect(this.oauth.generateAuthorizationURL({
             state: requestId,
-            ...this.infoRequest,
+            client_id: this.id,
+            redirect_uri: this.callback,
+            response_type: 'code',
+            scope: 'identify',
         }));
 	}
 
 	public async response(req: Request, requestId: string): Promise<AuthInfo | null> {
 		const { code, state, error, error_description } = req.query as ResponseQuery;
 
-		if (!compareSafe(requestId, state)) {
+		if (!compare(requestId, state)) {
 			return null;
 		}
 
@@ -110,9 +68,12 @@ class IdentityAuth {
 			try {
                 let response = await this.tokenExchange({
                     code,
-                    ...this.infoExchange,
+                    client_id: this.id,
+                    client_secret: this.secret,
+                    grant_type: 'authorization_code',
+                    redirect_uri: this.callback,
                 });
-                if (response.scope !== this.infoRequest.scope) {
+                if (response.scope !== 'identify') {
                     result.error = new AuthorizationError('access_denied', 'User granted access for different scopes than expected');
                 } else {
                     result.object = await this.getUser(response.access_token);
@@ -123,11 +84,10 @@ class IdentityAuth {
 		} else {
 			return null;
 		}
-		
 		return result;
 	}
 
-    private async tokenExchange(data: RESTPostOAuth2AccessTokenURLEncodedData): Promise<RESTPostOAuth2AccessTokenResult> {
+    private async tokenExchange(data: Required<RESTPostOAuth2AccessTokenURLEncodedData>): Promise<RESTPostOAuth2AccessTokenResult> {
         return this.rest.post('/oauth2/token', {
             headers: {
                 'Content-Type': 'application/x-www-form-urlencoded',
@@ -147,5 +107,3 @@ class IdentityAuth {
         }) as DiscordUser;
     }
 }
-
-export default IdentityAuth;

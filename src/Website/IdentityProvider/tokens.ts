@@ -1,4 +1,4 @@
-import * as crypto from '../../Systems/crypto';
+import * as crypto from '../../Systems/crypto.js';
 
 interface Token {
     uid: string;
@@ -11,10 +11,10 @@ interface TokenPair {
     refreshToken: string;
 }
 
-function generateToken(key: Uint8Array, id: string): Token | null {
-    let uid = crypto.random(8);
-    let nonce = crypto.createNonce();
-    let itoken = `${id}.${uid}`;
+export function generateToken(key: Uint8Array, id: string): Token | null {
+    const uid = crypto.random(8);
+    const nonce = crypto.createNonce();
+    const itoken = `${id}.${uid}`;
 
     let token = crypto.encrypt(itoken, key, nonce);
     if (token == null) {
@@ -25,24 +25,23 @@ function generateToken(key: Uint8Array, id: string): Token | null {
     return {uid, token};
 }
 
-function generateTokenPair(accessKey: Uint8Array, refreshKey: Uint8Array, id: string): TokenPair | null {
-    let uid = crypto.random(8);
-    let nonce = crypto.createNonce();
-    let bnonce = crypto.toBase64(nonce);
-    let itoken = `${id}.${uid}`;
+export function generateTokenPair(accessKey: Uint8Array, refreshKey: Uint8Array, id: string): TokenPair | null {
+    const uid = crypto.random(8);
+    const itoken = `${id}.${uid}`;
 
+    let nonce = crypto.createNonce();
     let access = crypto.encrypt(itoken, accessKey, nonce);
     if (access == null) {
         return null;
     }
-    access = `${access}.${bnonce}`;
+    access = `${access}.${crypto.toBase64(nonce)}`;
 
     nonce = crypto.createNonce();
     let refresh = crypto.encrypt(itoken, refreshKey, nonce);
     if (refresh == null) {
         return null;
     }
-    refresh = `${refresh}.${bnonce}`;
+    refresh = `${refresh}.${crypto.toBase64(nonce)}`;
 
     return {uid, accessToken: access, refreshToken: refresh};
 }
@@ -52,16 +51,13 @@ interface PlainToken {
     uid: string;
 }
 
-function decryptToken(token: string, key: Uint8Array): PlainToken | null {
+export function decryptToken(token: string, key: Uint8Array): PlainToken | null {
     let parts = token.split('.', 2);
     if (parts.length != 2 || parts[0].length == 0 || parts[1].length == 0) {
         return null;
     }
-    let nonce = crypto.fromBase64(parts[1]);
-    if (nonce == null) {
-        return null;
-    }
-    let info = crypto.decrypt(parts[0], key, nonce);
+    const nonce = crypto.fromBase64(parts[1]);
+    const info = crypto.decrypt(parts[0], key, nonce);
     if (info == null) {
         return null;
     }
@@ -77,12 +73,12 @@ interface HeaderToken {
     token: string;
 }
 
-function getTokenFromHeader(header?: string): HeaderToken | null {
+export function getTokenFromHeader(header?: string): HeaderToken | null {
     if (header == null) {
         return null;
     }
 
-    let parts = header.split(' ');
+    const parts = header.split(' ');
     if (parts.length != 2) {
         return null;
     }
@@ -92,11 +88,4 @@ function getTokenFromHeader(header?: string): HeaderToken | null {
     }
 
     return {name: parts[0], token: parts[1]};
-}
-
-export {
-    generateToken,
-    generateTokenPair,
-    decryptToken,
-    getTokenFromHeader,
 }

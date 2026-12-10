@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM node:18-alpine
+FROM node:24-alpine
 
 # dependencies
 RUN apk add --no-cache git
@@ -8,6 +8,7 @@ RUN npm install -g pnpm
 USER node
 WORKDIR /home/node
 ENV NODE_ENV=production
+ENV ENV_FILE=_set_correct_path_to_.env
 
 # download node deps
 COPY package.json pnpm-lock.yaml ./
@@ -22,5 +23,4 @@ WORKDIR /home/node
 # copy app files; must contain bundled files
 COPY . .
 
-# .env must be supplied by KEYS_FILE env var
 ENTRYPOINT [ "node", "binary/app.js" ]

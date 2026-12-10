@@ -1,4 +1,4 @@
-class AuthorizationError extends Error {
+export default class AuthorizationError extends Error {
     public code: string;
 
 	public constructor(error: string, description?: string, ...params: ErrorOptions[]) {
@@ -9,5 +9,3 @@ class AuthorizationError extends Error {
 		this.code = error;
 	}
 }
-
-export default AuthorizationError;

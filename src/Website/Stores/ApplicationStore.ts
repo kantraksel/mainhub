@@ -1,7 +1,7 @@
-import AppDatabase from '../../Systems/database';
-
-// used when getting AppConnection
-type DbRecord = Record<string, string | undefined>;
+import { Document, Filter } from 'mongodb';
+import config from '../../config.js';
+import AppDatabase, { Collection } from '../../Systems/database.js';
+import BaseStore, { CacheStore } from './BaseStore.js';
 
 export interface Application {
     id: string;
@@ -12,66 +12,40 @@ export interface Application {
     id2: string;
 }
 
-export interface AppConnection {
-    id: number;
-    connId: string;
-}
-
-export default class ApplicationStore {
-    private db: AppDatabase;
+export default class ApplicationStore extends BaseStore {
+    private applications: Collection;
+    private appCache: CacheStore<Application>;
 
     public constructor(db: AppDatabase) {
-        this.db = db;
+        super();
+        this.applications = db.collection(config.collections.applications);
+        this.appCache = new CacheStore();
     }
 
     public async getApplication(id: string): Promise<Application | null> {
+        const app = this.appCache.get(id);
+        if (app) {
+            return app;
+        }
+
         try {
-            const result = await this.db.get<Application>('SELECT * FROM application WHERE id=:id;', {id});
-            if (result != null && result.length > 0) {
-                return result[0];
-            }
-            return null;
+            const app = await this.applications.findOne<Application>({ id });
+            this.appCache.set(id, app);
+            return app;
         } catch {
             return null;
         }
     }
 
-    public async getApplications(): Promise<Application[] | null> {
+    public async getApplications(query?: Filter<Document>): Promise<Application[] | null> {
         try {
-            const result = await this.db.get<Application>('SELECT * FROM application');
-            if (result != null) {
-                return result;
-            }
-            return null;
+            return await this.applications.find<Application>(query ?? {}).toArray();
         } catch {
             return null;
         }
     }
 
-    public async getAppConnectionByUserId(id: number, service: string): Promise<AppConnection | null> {
-        try {
-            const result = await this.db.get<DbRecord>('SELECT * FROM connected_services WHERE id=:id;', {id});
-            if (result != null && result.length > 0) {
-                const connId = result[0][service];
-                if (connId != null && connId.length > 0) {
-                    return {id, connId};
-                }
-            }
-            return null;
-        } catch {
-            return null;
-        }
-    }
-
-    public async getAppConnectionsByUserId(id: number): Promise<DbRecord | null> {
-        try {
-            const result = await this.db.get<DbRecord>('SELECT * FROM connected_services WHERE id=:id;', {id});
-            if (result != null && result.length > 0) {
-                return result[0];
-            }
-            return null;
-        } catch {
-            return null;
-        }
+    protected cleanStore(): void {
+        this.appCache.deleteExpired();
     }
 }

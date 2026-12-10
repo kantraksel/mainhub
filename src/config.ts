@@ -1,112 +1,135 @@
-let config = {
-    server: {
-        ip: '127.0.0.1',
-        port: 8080,
+export default {
+    logs: {
+        format: '[:date[iso]] :remote-addr ":sessionId" ":method :url" :status :res[content-length] :response-time ":user-agent"',
+        accessFile: 'logs/access.log',
+        errorFile: 'logs/error.log',
+        fileRotateInterval: '30d',
+        runtimeFile: 'logs/runtime.log',  
     },
-
-    // proxy_pass should pass full path
-    // site wont load at all if proxy is misconfigured
-    // discordAuthCallback should be changed accordingly
-    // static react site should use the path as well
-    proxyEnable: false,
-    proxyPath: '/test',
-
-    staticFiles: {
-        enabled: true,
-        path: 'html/static',
+    frontend: {
+        staticEnabled: true,
+        static: 'html/static',
         ejs: 'html/ejs',
         react: 'html/react/dist/assets',
-        reactManifest: 'html/react/dist/manifest.json',
+        reactManifest: 'html/react/dist/.vite/manifest.json',
     },
 
-    sessionCookie: 'mainhub',
-    sessionSecure: false,
-    sessionStore: {
-        clearExpired: true,
-        schema: {
-            tableName: 'sessions',
+    server: {
+        ip: '127.0.0.1', //PROD: change
+        port: 8080, //PROD: change
+        friendlyHost: 'http://127.0.0.1:8080', //used only when proxy is disabled
+    },
+    // nginx/proxy_pass should pass full path
+    // site wont load at all if proxy is misconfigured
+    // static react site should use the path as well
+    // (vite.config.ts/base)
+    proxy: {
+        // proxyEnable values: false | 'loopback'
+        enable: false, //PROD: change
+        path: '/example/proxy',  //PROD: change
+        host: 'https://example.com', //PROD: change
+    },
+
+    session: {
+        cookie: 'mainhub-session', //PROD: change
+        secure: false, //PROD: change
+        maxAge: 1000 * 3600 * 24 * 14, // 14 days
+        store: {
+            collectionName: 'sessions', //PROD: change
+            dbName: 'mainhub', //PROD: change
+            ttl:  3600 * 24 * 14, // 14 days
+            autoRemove: 'native',
+            autoRemoveInterval: 60 * 24, // 1 day
         },
-        expiration:  1000 * 3600 * 24 * 14, // 14 days
-        checkExpirationInterval: 1000 * 3600 * 24, // 1 day
+        storeCache: {
+            checkPeriod: 1000 * 60 * 60, // 1 hour
+            ttl: 1000 * 3600 * 24, // 1 day
+        },
     },
-    sessionMaxClientAge: 1000 * 3600 * 24 * 14, // 14 days
-    sessionCache: {
-        checkPeriod: 1000 * 3600 * 1, // 1 hour
-        ttl: 1000 * 3600 * 24, // 1 day
-    },
-    tokenCache: {
-        checkPeriod: 1000 * 3600 * 1, // 1 hour
-        expiration: 1000 * 3600 * 24, // 1 day
-    },
-
-    discordId: 'XXX',
-    discordAuthCallback: 'http://127.0.0.1:8080/authorize',
-
-    logFormat: '[:date[iso]] :remote-addr ":sessionId" ":method :url" :status :res[content-length] :response-time ":user-agent"',
-    accessLogFile: 'logs/access.log',
-    errorLogFile: 'logs/error.log',
-    logFileRotateInterval: '30d',
-    runtimeLogFile: 'logs/runtime.log',
-
     database: {
-        host: 'localhost',
-        port: 3306,
-        //uncomment if you want to use unix socket instead of tcp socket
-        //socketPath: 'unix.socket',
-        user: 'mainhub',
-        database: 'mainhub',
-        connectionLimit: 500,
-        namedPlaceholders: true,
+        host: '127.0.0.1', //PROD: change
+        port: 27017, //PROD: change
+        user: 'mainhub', //PROD: change
+        database: 'mainhub', //PROD: change
     },
 
     whitelistedIp: '127.0.0.1',
     apiLimits: {
         errorLimiter: {
-            dbName: 'mainhub',
+            dbName: 'mainhub', //PROD: change
             keyPrefix: 'limit_api_errors',
-            points: 100,
+            points: 400, //1/3 of access limit
             duration: 60,
-            blockDuration: 60 * 60 * 24 * 30,
+            blockDuration: 60 * 60 * 24 * 14,
         },
         accessLimiter: {
-            dbName: 'mainhub',
+            dbName: 'mainhub', //PROD: change
             keyPrefix: 'limit_api_access',
-            points: 10,
+            points: 20,
             duration: 1,
-            blockDuration: 3600,
+            blockDuration: 10,
         },
         endpointLimiter: {
-            points: 600,
+            points: 1200,
             duration: 60,
         },
     },
     globalLimits: {
         errorLimiter: {
-            dbName: 'mainhub',
+            dbName: 'mainhub', //PROD: change
             keyPrefix: 'limit_global_errors',
-            points: 1000,
+            points: 2000, //1/3 of access limit
             duration: 60,
-            blockDuration: 60 * 60 * 24 * 30,
+            blockDuration: 60 * 60 * 24 * 14,
         },
         accessLimiter: {
-            dbName: 'mainhub',
+            dbName: 'mainhub', //PROD: change
             keyPrefix: 'limit_global_access',
-            points: 50,
+            points: 100,
             duration: 1,
-            blockDuration: 60,
+            blockDuration: 10,
         },
     },
-    authorizeLimit: {
-        points: 600,
-        duration: 60,
+    storeCache: {
+        checkTTL: 1000 * 60 * 60, // 1 hour
+        ttl: 1000 * 3600 * 24, // 1 day
+    },
+    accountCache: {
+        checkTTL: 1000 * 60 * 60, // 1 hour
+        ttl: 1000 * 3600 * 24, // 1 day
+        checkDirty: 1000 * 60 * 30, // 30 min
     },
 
-    identityAuthority: {
-        codeExpiresIn: 3600, //1h
-        tokenExpiresIn: 604800, //7d
-
-        checkInterval: 1000 * 3600, //1h
+    discord: {
+        id: 'XXX', //PROD: change
+        authorizeLimit: {
+            points: 600,
+            duration: 60,
+        },
     },
-};
 
-export default config;
+    identityProvider: {
+        codeExpiresIn: 300, // 5 min
+        tokenExpiresIn: 86400, // 24 hour
+
+        checkInterval: 1000 * 3600, // 1 hour
+
+        collections: {
+            code: 'ip_code',
+            token: 'ip_token',
+        },
+    },
+    collections: {
+        accounts: 'accounts',
+        applications: 'applications',
+    },
+
+    // helmet adjustments
+    helmet: {
+        contentSecurityPolicy: {
+            directives: {
+                "img-src": ["'self'", "data:", "*.wikimedia.org"],
+            },
+        },
+    },
+} as const;

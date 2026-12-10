@@ -13,7 +13,7 @@ interface Result {
 
 type AuthErrorType = "NO_ACCOUNT" | "DISCORD_AUTH_ERROR" | "DISCORD_RESOURCE_ERROR" | "AUTH_CANCEL" | null;
 
-class LoginError {
+export default class LoginError {
     public type: AuthErrorType;
 
     public error?: string;
@@ -25,7 +25,7 @@ class LoginError {
         this.type = null;
         this.cancelByUser = false;
 
-        if (discord != null) {
+        if (discord) {
             this._evaluateDiscordError(discord);
         }
         
@@ -35,8 +35,8 @@ class LoginError {
     }
 
     private _evaluateDiscordError(discord: Result): void {
-        if (discord.error != null) {
-            let obj = discord.error;
+        if (discord.error) {
+            const obj = discord.error;
             if (obj.name === 'ResourceError') {
                 this.type = "DISCORD_RESOURCE_ERROR";
                 this.statusCode = obj.statusCode;
@@ -53,5 +53,3 @@ class LoginError {
         }
     }
 }
-
-export default LoginError;

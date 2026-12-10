@@ -1,12 +1,12 @@
 import { Request, Response } from 'express';
-import config from '../../config';
+import config from '../../config.js';
 
 interface Config {
     points: number;
     duration: number;
 }
 
-class RouteLimit {
+export default class RouteLimit {
     private limit: number;
     private hits: number;
     private limitDuration: number;
@@ -20,7 +20,7 @@ class RouteLimit {
     }
 
     public async consumeAccess(req: Request, res: Response): Promise<boolean> {
-        if (req.ip === config.whitelistedIp) {
+        if (req.clientIp === config.whitelistedIp) {
             return true;
         }
 
@@ -36,8 +36,8 @@ class RouteLimit {
             } catch {
             }
 
-            res.setHeader('Retry-After', (this.resetTime - now) / 1000);
-            res.status(429).send('429 Too Many Requests');
+            res.setHeader('Retry-After', Math.ceil((this.resetTime - now) / 1000));
+            res.sendError?.call(null, 429, 'Too Many Requests');
             return false;
         }
 
@@ -45,5 +45,3 @@ class RouteLimit {
         return true;
     }
 }
-
-export default RouteLimit;

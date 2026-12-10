@@ -100,7 +100,6 @@ interface TokenRevokeRequest {
     client_id?: string;
     client_secret?: string;
     token?: string;
-    token_type_hint?: string;
 }
 
 function isTokenRevokeRequestValid(request: TokenRevokeRequest): boolean {
@@ -113,10 +112,6 @@ function isTokenRevokeRequestValid(request: TokenRevokeRequest): boolean {
     }
     
     if (hasInvalidChars(request.token, /[^A-Za-z0-9-_.]/)) {
-        return false;
-    }
-
-    if (hasInvalidChars(request.token_type_hint, /[^a-z_]/)) {
         return false;
     }
 

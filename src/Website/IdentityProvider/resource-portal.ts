@@ -1,24 +1,20 @@
-import { NextFunction, Request, Response } from 'express';
-import GlobalScope from '../../Systems/global-scope';
-import validators from '../../Systems/validators';
-import IdentityProviderPortal from './identity-portal';
-import ApplicationStore from '../Stores/ApplicationStore';
-import RouteLimit from '../../Systems/Rate/route-limit';
-import config from '../../config';
+import { Request, Response, Router } from 'express';
+import validators from '../../Systems/validators.js';
+import IdentityProviderPortal from './identity-portal.js';
+import AccountStore from '../Stores/AccountStore.js';
+import RouteLimit from '../../Systems/Rate/route-limit.js';
+import config from '../../config.js';
 
-class ResourcePortal {
+export default class ResourcePortal {
     private idProvider: IdentityProviderPortal;
-    private store: ApplicationStore;
+    private store: AccountStore;
     private endpointLimit: RouteLimit;
 
-    public constructor(global: GlobalScope) {
-        const {apiRouter, idProviderPortal, database} = global;
+    public constructor(apiRouter: Router, accountStore: AccountStore, idProviderPortal: IdentityProviderPortal) {
         this.idProvider = idProviderPortal;
-        this.store = new ApplicationStore(database);
+        this.store = accountStore;
 
-        apiRouter.get('/user/:service', (req: Request, res: Response, next: NextFunction) => {
-            this.onCurrentUser(req, res).catch(next);
-        });
+        apiRouter.get('/user/:service', this.onCurrentUser.bind(this));
 
         this.endpointLimit = new RouteLimit(config.apiLimits.endpointLimiter);
         logger.info('Constructed ResourcePortal');
@@ -35,19 +31,24 @@ class ResourcePortal {
             return;
         }
 
-        let {service} = req.params;
+        const { service } = req.params as { service: string };
         if (!validators.isServiceNameValid(service)) {
             await res.rateLimit!.consumeError(req, res, 400);
             return;
         }
 
-        const connInfo = await this.store.getAppConnectionByUserId(accountId, service);
-        if (connInfo == null) {
+        const account = await this.store.getAccount(accountId);
+        if (!account) {
             await res.rateLimit!.consumeError(req, res, 400);
             return;
         }
-        res.status(200).send(connInfo);
+        const connId = account.connections.get(service);
+        if (!connId || connId.length == 0) {
+            await res.rateLimit!.consumeError(req, res, 400);
+            return;
+        }
+
+        const user = { service, userId: connId };
+        res.status(200).send(user);
     }
 }
-
-export default ResourcePortal;

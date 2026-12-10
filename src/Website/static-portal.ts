@@ -1,12 +1,10 @@
-import express from 'express';
-import GlobalScope from '../Systems/global-scope';
-import config from '../config';
+import { Router, static as staticFiles } from 'express';
+import config from '../config.js';
 
-function staticPortal(global: GlobalScope): void {
-    const {app} = global;
-
-    if (config.staticFiles.enabled) {
-        app.use(express.static(config.staticFiles.path, {
+export default function staticPortal(app: Router): void {
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+    if (config.frontend.staticEnabled) {
+        app.use(staticFiles(config.frontend.static, {
             dotfiles: 'ignore',
             extensions: false,
             fallthrough: true,
@@ -19,5 +17,3 @@ function staticPortal(global: GlobalScope): void {
         logger.info('StaticPortal is disabled');
     }
 }
-
-export default staticPortal;

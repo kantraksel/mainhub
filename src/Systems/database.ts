@@ -1,50 +1,45 @@
-import { Pool, createPool } from 'mysql2';
-import { Pool as PoolAsync } from 'mysql2/promise';
-import config from '../config';
+import { Collection, Db, MongoClient } from 'mongodb';
+import config from '../config.js';
 
-class AppDatabase {
-    public pool: Pool;
-    public asyncPool: PoolAsync;
+export default class AppDatabase {
+    public client: MongoClient;
+    private db: Db;
 
     public constructor() {
-        this.pool = createPool({
-            password: process.env.MYSQL_PASSWORD,
-            ...config.database,
-        });
+        this.client = new MongoClient(AppDatabase.getConnectString(), { maxPoolSize: 500 });
+        this.db = this.client.db();
 
-        this.asyncPool = this.pool.promise();
-        global.shutdownPool.add(this);
         logger.info('Constructed AppDatabase');
     }
 
     public async init(): Promise<void> {
-        const conn = await this.asyncPool.getConnection();
-        await conn.ping();
-        conn.release();
+        logger.info('Initializing AppDatabase');
+        await this.client.connect();
         logger.info('Initialized AppDatabase');
     }
 
     public async shutdown(): Promise<void> {
         try {
-            await this.asyncPool.end();
+            await this.client.close();
         } catch {
 
         }
         logger.info('Shutdown AppDatabase');
     }
 
-    public async get<T>(sql: string, params?: unknown): Promise<T[] | null> {
-        const rows = await this.asyncPool.execute(sql, params);
-        const row = rows[0];
-        if (row instanceof Array) {
-            return row as T[];
+    private static getConnectString(): string {
+        const dbPwd = process.env.MONGO_PASSWORD;
+        if (!dbPwd || dbPwd.length < 15) {
+            throw new Error('MONGO_PASSWORD is too short - expected 15 chars');
         }
-        return null;
+        
+        const cfg = config.database;
+        return `mongodb://${cfg.user}:${encodeURIComponent(dbPwd)}@${cfg.host}:${cfg.port}/${cfg.database}`;
     }
 
-    public async run(sql: string, params: unknown): Promise<void> {
-        await this.asyncPool.execute(sql, params);
+    public collection(name: string): Collection {
+        return this.db.collection(name);
     }
 }
 
-export default AppDatabase;
+export { Collection };

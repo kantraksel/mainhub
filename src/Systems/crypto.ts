@@ -1,76 +1,61 @@
-import sodium from 'libsodium-wrappers';
+import crypto from 'crypto';
 
-function random(length: number): string {
-    return sodium.randombytes_buf(length, 'base64');
+export function random(length: number): string {
+    return crypto.randomBytes(length).toString('base64url');
 }
 
-function fromBase64(text: string): Uint8Array | null {
-    try {
-        return sodium.from_base64(text, sodium.base64_variants.URLSAFE_NO_PADDING);
-    } catch {
-        return null;
-    }
+export function fromBase64(text: string): Uint8Array {
+    return Buffer.from(text, 'base64url');
 }
 
-function toBase64(array: Uint8Array): string | null {
-    try {
-        return sodium.to_base64(array, sodium.base64_variants.URLSAFE_NO_PADDING);
-    } catch {
-        return null;
-    }
+export function toBase64(array: Uint8Array): string {
+    return Buffer.from(array.buffer).toString('base64url');
 }
 
-function compare(str1: string | undefined, str2: string | undefined): boolean {
+export function compare(str1: string | undefined, str2: string | undefined): boolean {
     if (typeof(str1) !== 'string' || typeof(str2) !== 'string') {
         return false;
     }
+    if (str1.length === 0 || str2.length === 0) {
+        return false;
+    }
 
-    let success = true;
-
-    const arr1 = sodium.from_string(str1);
-    let arr2 = sodium.from_string(str2);
+    const arr1 = Buffer.from(str1);
+    const arr2 = Buffer.from(str2);
 
     if (arr1.length != arr2.length) {
-        success = false;
-        arr2 = arr1;
+        crypto.timingSafeEqual(arr1, arr1);
+        return false;
     }
-
-    return sodium.memcmp(arr1, arr2) && success;
+    return crypto.timingSafeEqual(arr1, arr2);
 }
 
-function createSecretKey(): string {
-    return sodium.crypto_secretbox_keygen('base64');
+export function createSecretKey(): Uint8Array {
+    return crypto.generateKeySync('aes', { length: 256 }).export();
 }
 
-function createNonce(): Uint8Array {
-    return sodium.randombytes_buf(sodium.crypto_secretbox_NONCEBYTES);
+export function createNonce(): Uint8Array {
+    return crypto.randomBytes(12);
 }
 
-function encrypt(text: string, key: Uint8Array, nonce: Uint8Array): string | null {
+export function encrypt(text: string, key: Uint8Array, nonce: Uint8Array): string | null {
     try {
-        return sodium.crypto_secretbox_easy(text, nonce, key, 'base64');
+        const cipher = crypto.createCipheriv('chacha20-poly1305', key, nonce, { authTagLength: 16 });
+        return Buffer.concat([ cipher.update(text, 'utf-8'), cipher.final(), cipher.getAuthTag() ]).toString('base64url');
     } catch {
         return null;
     }
 }
 
-function decrypt(cipher: string, key: Uint8Array, nonce: Uint8Array): string | null {
+export function decrypt(cipher: string, key: Uint8Array, nonce: Uint8Array): string | null {
     try {
-        return sodium.crypto_secretbox_open_easy(sodium.from_base64(cipher), nonce, key, 'text');
+        const buff = Buffer.from(cipher, 'base64url');
+        const decipher = crypto.createDecipheriv('chacha20-poly1305', key, nonce, { authTagLength: 16 });
+        decipher.setAuthTag(buff.subarray(-16));
+        return Buffer.concat([ decipher.update(buff.subarray(0, -16)), decipher.final() ]).toString('utf-8');
     } catch {
         return null;
     }
 }
 
-export default sodium.ready;
-export {
-    createSecretKey,
-    createNonce,
-    encrypt,
-    decrypt,
-
-    random,
-    fromBase64,
-    toBase64,
-    compare,
-};
+export const SECRET_KEY_SIZE = 256 / 8;

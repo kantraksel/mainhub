@@ -1,51 +1,58 @@
 import { Application, NextFunction, Request, Response, Router } from 'express';
-import config from '../config';
+import config from '../config.js';
 
 function proxyMiddleware(_req: Request, res: Response, next: NextFunction): void {
-    let orig = res.redirect;
+    const orig = res.redirect;
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let redirectProxy = (param1: any, param2?: any): void => {
+    res.redirect = (param1: unknown, param2?: unknown): void => {
         let url: string;
         let status = 302;
         if (typeof(param1) == 'string') {
             url = param1;
-            
-            if (typeof(param2) == 'number') {
-                status = param2;
-            }
         } else if (typeof(param1) == 'number' && typeof(param2) == 'string') {
             url = param2;
             status = param1;
-        }
-        else {
+        } else {
             throw new TypeError('proxyRedirect: Invalid params');
         }
 
         if (!url.startsWith('/')) {
-            orig.call(res, url, status);
+            orig.call(res, status, url);
         } else {
-            orig.call(res, `${config.proxyPath}${url}`, status);
+            orig.call(res, status, `${config.proxy.path}${url}`);
         }
     };
-
-    res.redirect = redirectProxy;
     next();
 }
 
 function proxyRouter(app: Application): Router {
     // eslint-disable-next-line new-cap
-    let r = Router();
+    const r = Router();
     
-    if (config.proxyEnable) {
-        app.use(config.proxyPath, r);
-        r.use(proxyMiddleware);
-        logger.info(`Set proxy to ${config.proxyPath}`);
-    } else {
-        app.use(r);
-        logger.info('Proxy is disabled');
-    }
+    app.use(config.proxy.path, r);
+    r.use(proxyMiddleware);
+    logger.info(`Set proxy to ${config.proxy.path}`);
     return r;
 }
 
-export default proxyRouter;
+function stubRouter(app: Application): Router {
+    // eslint-disable-next-line new-cap
+    const r = Router();
+    
+    app.use(r);
+    logger.info('Proxy is disabled');
+    return r;
+}
+
+let ProxyRouter = stubRouter;
+let ProxyPath = '';
+let RootPath = config.server.friendlyHost as string;
+// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+if (config.proxy.enable) {
+    ProxyRouter = proxyRouter;
+    ProxyPath = config.proxy.path;
+    RootPath = `${config.proxy.host}${config.proxy.path}`;
+}
+
+export default ProxyRouter;
+export { ProxyPath, RootPath };

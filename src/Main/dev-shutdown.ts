@@ -1,19 +1,21 @@
-let logShutdown: () => void;
-if (process.env.NODE_ENV === 'development' || process.env.NODE_ENV == null) {
-    logShutdown = require('why-is-node-running');
-}
-
-// shutdown in debug environment
 declare global {
-    // eslint-disable-next-line no-var
     var shutdownDebug: () => void;
 }
 
-export default function(stop: (s: NodeJS.Signals) => void): void {
-    if (process.env.NODE_ENV === 'development' || process.env.NODE_ENV == null) {
+let createDebugShutdown: (stop: (s: NodeJS.Signals) => void) => void;
+
+if (process.env.NODE_ENV === 'development' || process.env.NODE_ENV == null) {
+    const { default: logShutdown } = await import('why-is-node-running');
+    
+    createDebugShutdown = (stop: (s: NodeJS.Signals) => void) => {
         global.shutdownDebug = () => {
             stop('SIGTERM');
             setTimeout(logShutdown, 3000);
         };
-    }
+        console.info('Development environment - "shutdownDebug()" in debug console is available');
+    };
+} else {
+    createDebugShutdown = () => {};
 }
+
+export default createDebugShutdown;

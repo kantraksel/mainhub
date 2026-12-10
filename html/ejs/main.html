@@ -1,21 +1,18 @@
 <%# 
     Reference script: react-portal.ts
-    Available params: proxyPath, reactInfo, authError
+    Available params: proxyPath, reactInfo, serverInfo
 %>
 
-<% // resolve error message
-let response = null;
-if (authError != null) {
-    if (authError.cancelByUser) {
-        response = 'Authentication cancelled';
-    } else {
-        response = 'Account does not exist';
-    }
+<%
+// static imports
+let preloads = '';
+for (let i = 0; i < reactInfo.scripts.length; i++) {
+    preloads += `<link rel="modulepreload" href="${proxyPath}/${reactInfo.scripts[i]}">`;
 }
 
-let preloads = '';
-for (let i = 0; i < reactInfo.core.length; i++) {
-    preloads += `<link rel="modulepreload" href="${proxyPath}/${reactInfo.core[i]}">`;
+let stylesheets = '';
+for (let i = 0; i < reactInfo.styles.length; i++) {
+    stylesheets += `<link rel="stylesheet" href="${proxyPath}/${reactInfo.styles[i]}">`;
 }
 %>
 
@@ -24,18 +21,16 @@ for (let i = 0; i < reactInfo.core.length; i++) {
 <html lang="en">
     <head>
         <meta charset="UTF-8" />
-        <link rel="icon" type="image/svg+xml" href="<%= `${proxyPath}/react.svg` %>" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <title>MainHub</title>
-        <script type="module" src="<%= `${proxyPath}/${reactInfo.site}` %>"></script>
+        <script type="module" crossorigin src="<%= `${proxyPath}/${reactInfo.site}` %>"></script>
         <%- preloads %>
-        <link rel="stylesheet" href="<%= `${proxyPath}/${reactInfo.css}` %>">
-
-        <% if (response != null) { %>
-        <meta name="authError" content="<%= response %>" />
-        <% } %>
+        <%- stylesheets %>
     </head>
     <body>
+        <script id="server-info" type="application/json">
+            <%- JSON.stringify(serverInfo) %>
+        </script>
         <div id="root"></div>
   </body>
 </html>

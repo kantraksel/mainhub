@@ -1,109 +1,123 @@
-import express, { Application, NextFunction, Request, Response } from 'express';
+import express, { Application, NextFunction, Request, Response, Router } from 'express';
 import helmet from 'helmet';
 import http from 'http';
-import * as session from 'express-session';
-import config from '../config';
+import session from 'express-session';
+import config from '../config.js';
 import morgan from 'morgan';
-import AppDatabase from '../Systems/database';
-const rfs = require('rotating-file-stream');
-import {rateLimitMiddleware} from '../Systems/Rate/rate-limit';
-import RateLimitGlobal from '../Systems/Rate/rate-limit-global';
-import proxyRouter from './proxy-router';
-import HybridStore from './hybrid-store';
+import AppDatabase from '../Systems/database.js';
+import * as rfs from 'rotating-file-stream';
+import { rateLimitMiddleware } from '../Systems/Rate/rate-limit.js';
+import RateLimitGlobal from '../Systems/Rate/rate-limit-global.js';
+import proxyRouter from './proxy-router.js';
+import HybridStore from './hybrid-store.js';
 import ejs from 'ejs';
 
-// configure app
-const app: Application = express();
-app.disable('x-powered-by');
-app.set('trust proxy', config.proxyEnable);
-app.engine('html', ejs.renderFile);
-app.set('views', config.staticFiles.ejs);
-app.set('view engine', 'html'); //add .html extension in render()
+export default class AppServer {
+    public app: Router;
+    public server: http.Server;
+    private sessionStore: HybridStore;
 
-// add middlewares: logging, header setup, rate limit, session
-const database = new AppDatabase();
-const sessionStore = new HybridStore(database);
+    public constructor(database: AppDatabase) {
+        this.sessionStore = new HybridStore(database);
 
-morgan.token('sessionId', (req) => {
-    let express = req as Request;
-    return express.sessionID;
-});
+        const { app, router } = this.createApp(database);
+        
+        if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 44) {
+            throw new Error('SESSION_SECRET is too short - at least 44 chars required');
+        }
 
-app.use(morgan(config.logFormat, {
-    stream: rfs.createStream(config.accessLogFile, {
-        interval: config.logFileRotateInterval,
-        compress: 'gzip',
-    }),
-}));
-app.use(morgan(config.logFormat, {
-    skip: (_, res) => { return res.statusCode < 400 || res.statusCode == 404; },
-    stream: rfs.createStream(config.errorLogFile, {
-        interval: config.logFileRotateInterval,
-        compress: 'gzip',
-    }),
-}));
+        router.use(session({
+            resave: false,
+            saveUninitialized: false,
+            secret: process.env.SESSION_SECRET,
+            name: config.session.cookie,
+            store: this.sessionStore,
+            cookie: {
+                secure: config.session.secure,
+                httpOnly: true,
+                maxAge: config.session.maxAge,
+            },
+        }));
 
-app.use(helmet());
-app.use(rateLimitMiddleware(new RateLimitGlobal()));
+        this.app = router;
+        this.server = http.createServer(app);
+    }
 
-app.use(session.default({
-    resave: false,
-    saveUninitialized: false,
-    secret: process.env.SESSION_SECRET!,
-    name: config.sessionCookie,
-    store: sessionStore,
-    cookie: {
-        secure: config.sessionSecure,
-        httpOnly: true,
-        maxAge: config.sessionMaxClientAge,
-    },
-}));
+    private createApp(database: AppDatabase): {app: Application, router: Router} {
+        // configure app
+        const app: Application = express();
+        app.disable('x-powered-by');
+        app.set('trust proxy', config.proxy.enable);
+        app.engine('html', ejs.renderFile);
+        app.set('views', config.frontend.ejs);
+        app.set('view engine', 'html'); //add .html extension in render()
 
-const router = proxyRouter(app);
-const server = http.createServer(app);
-
-/* eslint-disable @typescript-eslint/no-unused-vars */
-async function listen(): Promise<void> {
-    //override errors, must be set up at very least point
-    router.use((req: Request, res: Response, next: NextFunction) => {
-        res.status(404).send("404 Not Found");
-    });
-
-    app.use((req: Request, res: Response, next: NextFunction) => {
-        res.status(502).send("502 Bad Gateway Config");
-    });
-
-    app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
-        logger.logError(err, req.ip);
-        res.status(500).send('500 Internal Error');
-    });
-    
-    await database.init();
-    server.listen(config.server.port, config.server.ip);
-    logger.info(`Listening on ${config.server.ip}:${config.server.port}`);
-}
-/* eslint-enable @typescript-eslint/no-unused-vars */
-
-async function stop(): Promise<void> {
-    await new Promise<void>((resolve, reject) => {
-        server.close((err) => {
-            if (err != null) {
-                reject(err);
+        // add middlewares: ip cache, logging, header setup, rate limit, session
+        app.use((req: Request, res, next) => {
+            req.clientIp = req.ip;
+            if (!req.clientIp) {
+                logger.error('502 Bad Gateway Config - no ip address associated with the request');
+                res.status(502).send("502 Bad Gateway Config");
             } else {
-                resolve();
+                next();
             }
         });
-    });
 
-    await new Promise<void>((resolve, reject) => {
-        try {
-            sessionStore.close(resolve);
-        } catch (err: unknown) {
-            reject(err);
-        }
-    });
+        morgan.token('sessionId', (req) => {
+            const express = req as Request as { sessionID?: string };
+            return express.sessionID ?? '-';
+        });
 
-    await database.shutdown();
+        app.use(morgan(config.logs.format, {
+            stream: rfs.createStream(config.logs.accessFile, {
+                interval: config.logs.fileRotateInterval,
+                compress: 'gzip',
+            }),
+        }));
+        app.use(morgan(config.logs.format, {
+            skip: (_, res) => { return res.statusCode < 400 || res.statusCode == 404; },
+            stream: rfs.createStream(config.logs.errorFile, {
+                interval: config.logs.fileRotateInterval,
+                compress: 'gzip',
+            }),
+        }));
+
+        app.use(helmet(config.helmet));
+        app.use(rateLimitMiddleware(new RateLimitGlobal(database)));
+        const router = proxyRouter(app);
+
+        app.use((_req: Request, res: Response, _next: NextFunction) => {
+            logger.error('502 Bad Gateway Config - request path does not match proxy path');
+            res.status(502).send("502 Bad Gateway Config");
+        });
+        app.use((err: Error, req: Request, res: Response, _next: NextFunction) => {
+            logger.logError(err, req.clientIp);
+            res.status(500).send('500 Internal Server Error');
+        });
+        return { app, router };
+    }
+
+    public listen(): void {
+        // endpoint not found, must be set up at very least point
+        this.app.use((_req: Request, res: Response, _next: NextFunction) => {
+            res.status(404).send("404 Not Found");
+        });
+
+        this.server.listen(config.server.port, config.server.ip);
+        logger.info(`Listening on ${config.server.ip}:${config.server.port}`);
+    }
+
+    public async stop(): Promise<void> {
+        await new Promise<void>((resolve, reject) => {
+            this.server.close((err) => {
+                if (err != null) {
+                    reject(err);
+                } else {
+                    resolve();
+                }
+            });
+        });
+
+        this.sessionStore.close();
+    }
 }
-
-export default { listen, app: router, stop };

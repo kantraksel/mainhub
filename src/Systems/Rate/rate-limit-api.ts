@@ -1,23 +1,11 @@
-import { RateLimiterMySQL } from 'rate-limiter-flexible';
-import config from '../../config';
-import RateLimit from './rate-limit';
+import config from '../../config.js';
+import RateLimit from './rate-limit.js';
+import AppDatabase from '../database.js';
 
-class RateLimitApi extends RateLimit {
-    public constructor() {
-        super();
-
-        this.errorLimiter = new RateLimiterMySQL({
-            storeClient: this.pool,
-            ...config.apiLimits.accessLimiter,
-        });
-        
-        this.accessLimiter = new RateLimiterMySQL({
-            storeClient: this.pool,
-            ...config.apiLimits.errorLimiter,
-        });
-
+export default class RateLimitApi extends RateLimit {
+    public constructor(database: AppDatabase) {
+        const limits = config.apiLimits;
+        super(database, limits.accessLimiter, limits.errorLimiter);
         this.showAccessLimit = true;
     }
 }
-
-export default RateLimitApi;

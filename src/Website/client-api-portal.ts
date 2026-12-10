@@ -1,30 +1,16 @@
-import { NextFunction, Request, Response } from 'express';
-import GlobalScope from '../Systems/global-scope';
-import RouteLimit from '../Systems/Rate/route-limit';
-import config from '../config';
-import ApplicationStore from './Stores/ApplicationStore';
-
-interface UserInfoExt {
-    // Account
-    id: number;
-    discordId: string;
-    name: string;
-    createTime: number;
-
-    services: Array<{ name: string, link: string }>;
-}
+import { Request, Response, Router } from 'express';
+import RouteLimit from '../Systems/Rate/route-limit.js';
+import config from '../config.js';
+import ApplicationStore from './Stores/ApplicationStore.js';
 
 export default class ClientApiPortal {
     private appStore: ApplicationStore;
     private endpointLimit: RouteLimit;
 
-    public constructor(global: GlobalScope) {
-        const {apiRouter, database} = global;
-        this.appStore = new ApplicationStore(database);
+    public constructor(apiRouter: Router, appStore: ApplicationStore) {
+        this.appStore = appStore;
 
-        apiRouter.get('/user', (req: Request, res: Response, next: NextFunction) => {
-            this.onGetUser(req, res).catch(next);
-        });
+        apiRouter.get('/client/user', this.onGetUser.bind(this));
 
         this.endpointLimit = new RouteLimit(config.apiLimits.endpointLimiter);
         logger.info('Constructed ClientApiPortal');
@@ -35,33 +21,40 @@ export default class ClientApiPortal {
             return;
         }
 
-        const user = req.session.ACCOUNT as UserInfoExt | null;
-        if (user == null) {
+        const user = req.session.ACCOUNT;
+        if (!user) {
             await res.rateLimit!.consumeError(req, res, 401);
             return;
         }
-        user.services = [];
 
-        const conns = await this.appStore.getAppConnectionsByUserId(user.id);
-        if (conns == null) {
-            res.status(200).send(user);
-            return;
-        }
-
-        const apps = await this.appStore.getApplications();
-        if (apps == null) {
+        const serviceNames = Array.from(user.connections.keys());
+        const apps = await this.appStore.getApplications({ id2: { $in: serviceNames }});
+        if (!apps) {
             await res.rateLimit!.consumeError(req, res, 500);
             return;
         }
 
-        delete conns.id;
-        for (const appId in conns) {
-            const app = apps.find(app => app.id2 == appId);
-            if (app != null) {
-                user.services.push({ name: app.name, link: app.login_url });
-            }
-        }
+        const result = {
+            id: user.id,
+            eid: user.eid,
+            name: user.name,
+            createTime: user.createTime,
+            connections: user.connections,
+            sessions: user.sessions,
+            services: apps.map(app => ({ name: app.name, link: app.login_url })),
+        };
 
-        res.status(200).send(user);
+        const str = JSON.stringify(result, (_key: string, value: unknown) => {
+            if (value instanceof Map) {
+                const obj: Record<string, unknown> = {};
+                value.forEach((value: unknown, key: string) => {
+                    obj[key] = value;
+                });
+                return obj;
+            }
+
+            return value;
+        });
+        res.contentType('application/json').status(200).send(str);
     }
 }

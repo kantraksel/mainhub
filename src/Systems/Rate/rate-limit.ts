@@ -1,39 +1,47 @@
 import { NextFunction, Request, Response } from 'express';
-import { RateLimiterMySQL, RateLimiterRes } from 'rate-limiter-flexible';
-import { Pool, createPool } from 'mysql2';
-import config from '../../config';
+import { RateLimiterMongo, RateLimiterRes } from 'rate-limiter-flexible';
+import AppDatabase from '../database.js';
+import config from '../../config.js';
+import http from 'node:http';
 
 interface HttpError {
     code: number;
     message: string;
 }
 
-class RateLimit {
-    protected pool: Pool;
-    protected errorLimiter!: RateLimiterMySQL;
-    protected accessLimiter!: RateLimiterMySQL;
+interface LimiterConfig {
+    dbName: string,
+    keyPrefix: string,
+    points: number,
+    duration: number,
+    blockDuration: number,
+}
+
+export default class RateLimit {
+    protected errorLimiter: RateLimiterMongo;
+    protected accessLimiter: RateLimiterMongo;
     protected showAccessLimit: boolean;
 
-    protected constructor() {
-        this.pool = createPool({
-            password: process.env.MYSQL_PASSWORD,
-            ...config.database,
+    protected constructor(database: AppDatabase, access: LimiterConfig, error: LimiterConfig) {
+        this.errorLimiter = new RateLimiterMongo({
+            storeClient: database.client,
+            ...access,
+        });
+        
+        this.accessLimiter = new RateLimiterMongo({
+            storeClient: database.client,
+            ...error,
         });
 
         this.showAccessLimit = false;
-        global.shutdownPool.add(this);
-    }
-
-    public shutdown(): void {
-        this.pool.end();
     }
 
     public async consumeAccess(req: Request, res: Response): Promise<boolean> {
-        if (req.ip === config.whitelistedIp) {
+        if (req.clientIp === config.whitelistedIp) {
             return true;
         }
         try {
-            let info = await this.accessLimiter.consume(req.ip);
+            const info = await this.accessLimiter.consume(req.clientIp!);
             this.setHeaders(res, info);
             return true;
         } catch (error: unknown) {
@@ -44,9 +52,9 @@ class RateLimit {
     }
 
     public async consumeError(req: Request, res: Response, error?: number | HttpError): Promise<boolean> {
-        if (req.ip !== config.whitelistedIp) {
+        if (req.clientIp !== config.whitelistedIp) {
             try {
-                await this.errorLimiter.consume(req.ip);
+                await this.errorLimiter.consume(req.clientIp!);
             } catch (error: unknown) {
                 this.rejectRequest(res, error as RateLimiterRes);
                 return false;
@@ -55,16 +63,16 @@ class RateLimit {
 
         if (error != null) {
             if (typeof error == 'number') {
-                res.status(error).end();
+                res.sendError?.call(null, error, http.STATUS_CODES[error] ?? '');
             } else {
-                res.status(error.code).send(error.message);
+                res.sendError?.call(null, error.code, error.message);
             }
         }
         return true;
     }
 
     public async applyErrorLimit(req: Request, res: Response): Promise<boolean> {
-        let info = await this.errorLimiter.get(req.ip);
+        const info = await this.errorLimiter.get(req.clientIp!);
         if (info != null && info.remainingPoints == 0) {
             this.rejectRequest(res, info);
             return true;
@@ -83,12 +91,12 @@ class RateLimit {
     }
 
     private rejectRequest(res: Response, info: RateLimiterRes): void {
-        res.setHeader('Retry-After', info.msBeforeNext / 1000);
-        res.status(429).send('429 Too Many Requests');
+        res.setHeader('Retry-After', Math.ceil(info.msBeforeNext / 1000));
+        res.sendError?.call(null, 429, 'Too Many Requests');
     }
 }
 
-function rateLimitMiddleware(rateLimit: RateLimit): (req: Request, res: Response, next: NextFunction) => Promise<void> {
+export function rateLimitMiddleware(rateLimit: RateLimit): (req: Request, res: Response, next: NextFunction) => Promise<void> {
     return async function(req: Request, res: Response, next: NextFunction): Promise<void> {
         res.rateLimit = rateLimit;
         if (res.globalRateLimit == null) {
@@ -102,6 +110,3 @@ function rateLimitMiddleware(rateLimit: RateLimit): (req: Request, res: Response
         next();
     };
 }
-
-export default RateLimit;
-export {rateLimitMiddleware};

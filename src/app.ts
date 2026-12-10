@@ -1,38 +1,39 @@
 import dotnev from 'dotenv';
-dotnev.config({ path: process.env.KEYS_FILE });
-
-import installDevShutdown from './Main/dev-shutdown';
-require('./Systems/shutdown-pool');
-require('./Main/global-logger');
+import { exit } from 'process';
+import createDebugShutdown from './Main/dev-shutdown.js';
+import Logger from './Main/logger.js';
+import GlobalScope from './Systems/global-scope.js';
 
 console.log("Initializing app");
-import server from './Main/server';
-import cryptoInit from './Systems/crypto';
-import GlobalScope from './Systems/global-scope';
-console.log("Imported modules");
+dotnev.config({ path: process.env.ENV_FILE, quiet: true });
 
-let globalScope: GlobalScope | null = null;
-
-async function start(): Promise<void> {
-    await cryptoInit;
-    globalScope = new GlobalScope(server.app);
-    await globalScope.init();
-
-    logger.info('Starting server');
-    await server.listen();
+declare global {
+    var logger: Logger;
 }
-void start();
+global.logger = new Logger();
+const globalScope = await GlobalScope.init();
 
+logger.info('Starting server');
+globalScope.server.listen();
+
+let stopDate = 0;
 async function stop(signal: NodeJS.Signals): Promise<void> {
-    logger.info(`${signal} received, closing server`);
+    logger.info(`[SIGNAL] ${signal} received, closing server`);
+    if (stopDate > 0) {
+        if ((stopDate + 1000) > Date.now()) {
+            return;
+        }
+        logger.info('[SIGNAL] Terminating process. Bye!');
+        exit(1);
+    }
+    stopDate = Date.now();
+    await globalScope.shutdown();
 
-    await server.stop();
-    global.shutdownPool.shutdown();
-
-    logger.info('Server closed. Systems may still be closing');
-    logger.info('Next signal will crash process');
+    logger.info('[SIGNAL] Server closed. Systems may still be closing');
+    logger.info('[SIGNAL] Next signal will terminate process');
 }
 
 process.on('SIGTERM', stop);
 process.on('SIGINT', stop);
-installDevShutdown(stop);
+// execute global function 'shutdownDebug()' in debug terminal
+createDebugShutdown(stop);
